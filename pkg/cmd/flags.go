@@ -37,11 +37,14 @@ import (
 	"helm.sh/helm/v4/pkg/helmpath"
 	"helm.sh/helm/v4/pkg/kube"
 	"helm.sh/helm/v4/pkg/postrenderer"
+	"helm.sh/helm/v4/pkg/prerenderer"
 	"helm.sh/helm/v4/pkg/repo/v1"
 )
 
 const (
 	outputFlag         = "output"
+	preRenderFlag      = "pre-renderer"
+	preRenderArgsFlag  = "pre-renderer-args"
 	postRenderFlag     = "post-renderer"
 	postRenderArgsFlag = "post-renderer-args"
 )
@@ -165,10 +168,93 @@ func (o *outputValue) Set(s string) error {
 }
 
 // TODO there is probably a better way to pass cobra settings than as a param
+func bindPreRenderFlag(cmd *cobra.Command, varRef *prerenderer.PreRenderer, settings *cli.EnvSettings) {
+	p := &preRendererOptions{varRef, "", []string{}, settings}
+	cmd.Flags().Var(&preRendererString{p}, preRenderFlag, "the name of a prerenderer type plugin to be used for pre rendering. If it exists, the plugin will be used")
+	cmd.Flags().Var(&preRendererArgsSlice{p}, preRenderArgsFlag, "an argument to the pre-renderer (can specify multiple)")
+}
+
 func bindPostRenderFlag(cmd *cobra.Command, varRef *postrenderer.PostRenderer, settings *cli.EnvSettings) {
 	p := &postRendererOptions{varRef, "", []string{}, settings}
 	cmd.Flags().Var(&postRendererString{p}, postRenderFlag, "the name of a postrenderer type plugin to be used for post rendering. If it exists, the plugin will be used")
 	cmd.Flags().Var(&postRendererArgsSlice{p}, postRenderArgsFlag, "an argument to the post-renderer (can specify multiple)")
+}
+
+type preRendererOptions struct {
+	renderer   *prerenderer.PreRenderer
+	pluginName string
+	args       []string
+	settings   *cli.EnvSettings
+}
+
+type preRendererString struct {
+	options *preRendererOptions
+}
+
+func (p *preRendererString) String() string {
+	return p.options.pluginName
+}
+
+func (p *preRendererString) Type() string {
+	return "preRendererString"
+}
+
+func (p *preRendererString) Set(val string) error {
+	if val == "" {
+		return nil
+	}
+	if p.options.pluginName != "" {
+		return fmt.Errorf("cannot specify --pre-renderer flag more than once")
+	}
+	p.options.pluginName = val
+	pr, err := prerenderer.NewPreRendererPlugin(p.options.settings, p.options.pluginName, p.options.args...)
+	if err != nil {
+		return err
+	}
+	*p.options.renderer = pr
+	return nil
+}
+
+type preRendererArgsSlice struct {
+	options *preRendererOptions
+}
+
+func (p *preRendererArgsSlice) String() string {
+	return "[" + strings.Join(p.options.args, ",") + "]"
+}
+
+func (p *preRendererArgsSlice) Type() string {
+	return "preRendererArgsSlice"
+}
+
+func (p *preRendererArgsSlice) Set(val string) error {
+	// a pre-renderer defined by a user may accept empty arguments
+	p.options.args = append(p.options.args, val)
+
+	if p.options.pluginName == "" {
+		return nil
+	}
+	// overwrite if already create PreRenderer by `pre-renderer` flags
+	pr, err := prerenderer.NewPreRendererPlugin(p.options.settings, p.options.pluginName, p.options.args...)
+	if err != nil {
+		return err
+	}
+	*p.options.renderer = pr
+	return nil
+}
+
+func (p *preRendererArgsSlice) Append(val string) error {
+	p.options.args = append(p.options.args, val)
+	return nil
+}
+
+func (p *preRendererArgsSlice) Replace(val []string) error {
+	p.options.args = val
+	return nil
+}
+
+func (p *preRendererArgsSlice) GetSlice() []string {
+	return p.options.args
 }
 
 type postRendererOptions struct {

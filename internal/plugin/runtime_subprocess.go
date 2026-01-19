@@ -18,6 +18,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -104,6 +105,8 @@ func (r *SubprocessPluginRuntime) Invoke(_ context.Context, input *Input) (*Outp
 		return r.runGetter(input)
 	case schema.InputMessagePostRendererV1:
 		return r.runPostrenderer(input)
+	case schema.InputMessagePreRendererV1:
+		return r.runPrerenderer(input)
 	default:
 		return nil, fmt.Errorf("unsupported subprocess plugin type %q", r.metadata.Type)
 	}
@@ -274,5 +277,66 @@ func (r *SubprocessPluginRuntime) runPostrenderer(input *Input) (*Output, error)
 		Message: schema.OutputMessagePostRendererV1{
 			Manifests: postRendered,
 		},
+	}, nil
+}
+
+func (r *SubprocessPluginRuntime) runPrerenderer(input *Input) (*Output, error) {
+	if _, ok := input.Message.(schema.InputMessagePreRendererV1); !ok {
+		return nil, fmt.Errorf("plugin %q input message does not implement InputMessagePreRendererV1", r.metadata.Name)
+	}
+
+	env := ParseEnv(os.Environ())
+	maps.Insert(env, maps.All(r.EnvVars))
+	maps.Insert(env, maps.All(ParseEnv(input.Env)))
+	env["HELM_PLUGIN_NAME"] = r.metadata.Name
+	env["HELM_PLUGIN_DIR"] = r.pluginDir
+
+	msg := input.Message.(schema.InputMessagePreRendererV1)
+	cmds := r.RuntimeConfig.PlatformCommand
+	command, args, err := PrepareCommands(cmds, true, msg.ExtraArgs, env)
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare plugin command: %w", err)
+	}
+
+	cmd := exec.Command(
+		command,
+		args...)
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	go func() {
+		defer stdin.Close()
+		// Send input as JSON to stdin
+		inputJSON, err := json.Marshal(msg)
+		if err != nil {
+			slog.Error("failed to marshal pre-renderer input", "error", err)
+			return
+		}
+		io.Copy(stdin, bytes.NewReader(inputJSON))
+	}()
+
+	preRendered := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+
+	cmd.Env = FormatEnv(env)
+	cmd.Stdout = preRendered
+	cmd.Stderr = stderr
+
+	slog.Debug("executing plugin command", slog.String("pluginName", r.metadata.Name), slog.String("command", cmd.String()))
+	if err := executeCmd(cmd, r.metadata.Name); err != nil {
+		return nil, err
+	}
+
+	// Parse JSON output
+	var outputMsg schema.OutputMessagePreRendererV1
+	if err := json.Unmarshal(preRendered.Bytes(), &outputMsg); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal pre-renderer output: %w", err)
+	}
+
+	return &Output{
+		Message: outputMsg,
 	}, nil
 }

@@ -177,8 +177,9 @@ func newInstallCmd(cfg *action.Configuration, out io.Writer) *cobra.Command {
 	// it is added separately
 	f.BoolVar(&client.HideSecret, "hide-secret", false, "hide Kubernetes Secrets when also using the --dry-run flag")
 	addDryRunFlag(cmd)
-	bindOutputFlag(cmd, &outfmt)
+	bindPreRenderFlag(cmd, &client.PreRenderer, settings)
 	bindPostRenderFlag(cmd, &client.PostRenderer, settings)
+	bindOutputFlag(cmd, &outfmt)
 
 	return cmd
 }

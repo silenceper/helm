@@ -95,6 +95,12 @@ var pluginTypes = []pluginTypeMeta{
 		outputType: reflect.TypeFor[schema.OutputMessagePostRendererV1](),
 		configType: reflect.TypeFor[schema.ConfigPostRendererV1](),
 	},
+	{
+		pluginType: "prerenderer/v1",
+		inputType:  reflect.TypeFor[schema.InputMessagePreRendererV1](),
+		outputType: reflect.TypeFor[schema.OutputMessagePreRendererV1](),
+		configType: reflect.TypeFor[schema.ConfigPreRendererV1](),
+	},
 }
 
 var pluginTypesIndex = func() map[string]*pluginTypeMeta {
